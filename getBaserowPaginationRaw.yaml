@@ -1,0 +1,351 @@
+summary: getBaserowPaginationRaw
+description: ""
+value:
+  modules:
+    - id: a
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: >
+          // Language: TypeScript (Bun)
+
+          export async function main(
+            br_table_id: string,
+            // medusa_order_id: string,
+            br_token: string, // this is your "username:password" or "API_KEY:" string
+            br_view_id?: string
+          ) {
+            const base = `https://table.konimbo.co.il/api/database/rows/table/${encodeURIComponent(
+              br_table_id
+            )}/`;
+
+            const qs = new URLSearchParams({
+              user_field_names: "true",
+              size: "1" //just to get count of total rows
+              //include: "productID",
+            });
+
+            // Add view_id only when provided (not empty/null/undefined)
+            if (br_view_id != null && String(br_view_id).trim() !== "") {
+              qs.append("view_id", String(br_view_id));
+            }
+
+            const url = `${base}?${qs.toString()}`;
+
+            // const payload = { order_id: medusa_order_id };
+
+            const response = await fetch(url, {
+              method: "GET",
+              headers: {
+                // "Content-Type": "application/json",
+                Authorization: `Token ${br_token}`,
+              },
+              // body: JSON.stringify(payload),
+            });
+
+            const text = await response.text();
+            let result: any;
+            try {
+              result = JSON.parse(text);
+            } catch {
+              result = text;
+            }
+
+            return {
+              status: response.status,
+              ok: response.ok,
+              result,
+            };
+          }
+        language: bun
+        input_transforms:
+          br_token:
+            expr: flow_input.br_token
+            type: javascript
+          br_view_id:
+            expr: flow_input.br_view_id
+            type: javascript
+          br_table_id:
+            expr: flow_input.br_table_id
+            type: javascript
+      summary: getBaserowTableCount
+    - id: g
+      value:
+        type: branchone
+        default: []
+        branches:
+          - expr: results.a.result.count > 0
+            modules:
+              - id: c
+                mock:
+                  enabled: false
+                  return_value:
+                    - pageNum: 1
+                value:
+                  lock: |-
+                    {
+                      "dependencies": {}
+                    }
+                    //bun.lock
+                    <empty>
+                  type: rawscript
+                  content: >
+                    // Language: TypeScript (Bun)
+
+                    export async function main(
+                      items_per_page: number | string,
+                      count: number | string
+                    ) {
+                      const perPage = Number.parseInt(String(items_per_page).trim(), 10);
+                      const total   = Number.parseInt(String(count).trim(), 10);
+
+                      if (!Number.isFinite(perPage) || perPage <= 0) {
+                        throw new Error(`items_per_page must be a positive number, got: ${items_per_page}`);
+                      }
+                      if (!Number.isFinite(total) || total < 0) {
+                        throw new Error(`count must be a non-negative number, got: ${count}`);
+                      }
+
+                      const pages = total > 0 ? Math.ceil(total / perPage) : 0;
+                      const list  = Array.from({ length: pages }, (_, i) => ({ page_num: i + 1 }));
+
+                      // For clarity in the UI, return both the scalar and the array
+                      return { perPage, total, pages, list };
+                    }
+                  language: bun
+                  input_transforms:
+                    count:
+                      expr: results.a.result.count
+                      type: javascript
+                    items_per_page:
+                      expr: flow_input.br_items_per_page
+                      type: javascript
+                summary: createPaginationArray
+              - id: d
+                value:
+                  type: forloopflow
+                  modules:
+                    - id: e
+                      value:
+                        lock: |-
+                          {
+                            "dependencies": {}
+                          }
+                          //bun.lock
+                          <empty>
+                        type: rawscript
+                        content: >
+                          // Language: TypeScript (Bun)
+
+                          // Fetch exactly ONE page (use this inside your
+                          For-loop).
+
+                          // Map `page` to iter.value.page_num (or the whole
+                          iter.value object).
+
+
+                          export async function main(
+                            br_table_id: string,
+                            br_token: string,
+                            page: number | string | { page_num?: number; pageNum?: number },
+                            br_items_per_page: number | string,   // rows per page
+                            br_include?: string,
+                            br_view_id?: string
+                          ) {
+                            // ---- normalize inputs ----
+                            const pageNumRaw =
+                              typeof page === "object" ? (page.page_num ?? page.pageNum) : page;
+
+                            const pageNum = Number(pageNumRaw);
+                            const sizeNum = Number(br_items_per_page);
+
+                            if (!Number.isFinite(pageNum) || pageNum < 1) {
+                              throw new Error(`Invalid page: ${page as any}`);
+                            }
+                            if (!Number.isFinite(sizeNum) || sizeNum < 1) {
+                              throw new Error(`Invalid items_per_page: ${br_items_per_page as any}`);
+                            }
+
+                            // ---- build URL ----
+                            const base = `https://table.konimbo.co.il/api/database/rows/table/${encodeURIComponent(
+                              br_table_id
+                            )}/`;
+
+                            const qs = new URLSearchParams({
+                              user_field_names: "true",
+                              size: String(sizeNum),
+                              page: String(pageNum),
+                            });
+
+                            if (br_include && String(br_include).trim()) {
+                              qs.append("include", String(br_include).trim());
+                            }
+                            if (br_view_id && String(br_view_id).trim()) {
+                              qs.append("view_id", String(br_view_id).trim());
+                            }
+
+                            const url = `${base}?${qs.toString()}`;
+
+                            // ---- request ----
+                            const res = await fetch(url, {
+                              method: "GET",
+                              headers: {
+                                Authorization: `Token ${br_token}`,
+                                Accept: "application/json",
+                              },
+                            });
+
+                            const text = await res.text();
+                            let result: any;
+                            try {
+                              result = JSON.parse(text);
+                            } catch {
+                              result = text;
+                            }
+
+                            if (!res.ok) {
+                              throw new Error(
+                                `Baserow page fetch failed ${res.status}: ${
+                                  typeof result === "string" ? result : JSON.stringify(result)
+                                }`
+                              );
+                            }
+
+                            // return one page’s data (this will be collected by the loop)
+                            return {
+                              page_num: pageNum,
+                              url,
+                              status: res.status,
+                              ok: true,
+                              result, // { count, next, previous, results: [...] }
+                            };
+                          }
+                        language: bun
+                        input_transforms:
+                          page:
+                            expr: flow_input.iter.value.page_num
+                            type: javascript
+                          br_token:
+                            expr: flow_input.br_token
+                            type: javascript
+                          br_include:
+                            expr: flow_input.br_include
+                            type: javascript
+                          br_view_id:
+                            expr: flow_input.br_view_id
+                            type: javascript
+                          br_table_id:
+                            expr: flow_input.br_table_id
+                            type: javascript
+                          br_items_per_page:
+                            expr: flow_input.br_items_per_page
+                            type: javascript
+                      summary: getRowsInfoBaserow
+                  iterator:
+                    expr: results.c.list
+                    type: javascript
+                  parallel: false
+                  skip_failures: true
+              - id: f
+                value:
+                  lock: |-
+                    {
+                      "dependencies": {}
+                    }
+                    //bun.lock
+                    <empty>
+                  type: rawscript
+                  content: >
+                    // Language: TypeScript (Bun)
+
+                    // Input: pages -> the collected array from the loop (each
+                    item is the page object you returned)
+
+                    // Output: one flat array with all rows from .result.results
+                    across pages
+
+
+                    export async function main(pages: any[]) {
+                      if (!Array.isArray(pages)) return [];
+
+                      // Preserve order if page_num is present
+                      const sorted = [...pages].sort((a, b) => {
+                        const pa = typeof a?.page_num === "number" ? a.page_num : 0;
+                        const pb = typeof b?.page_num === "number" ? b.page_num : 0;
+                        return pa - pb;
+                      });
+
+                      const all: any[] = [];
+                      for (const p of sorted) {
+                        // Common shape when using getBaserow return
+                        if (Array.isArray(p?.result?.results)) {
+                          all.push(...p.result.results);
+                          continue;
+                        }
+                        // If your collector returned the results array directly
+                        if (Array.isArray(p?.results)) {
+                          all.push(...p.results);
+                          continue;
+                        }
+                        // If a page already came as an array
+                        if (Array.isArray(p)) {
+                          all.push(...p);
+                        }
+                      }
+
+                      return all;
+                    }
+                  language: bun
+                  input_transforms:
+                    pages:
+                      expr: results.d
+                      type: javascript
+                summary: mergeResults
+            summary: if table has values (not empty)
+            parallel: true
+            skip_failure: true
+      summary: ""
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  order:
+    - br_table_id
+    - br_token
+    - br_items_per_page
+    - br_view_id
+    - br_include
+  properties:
+    br_table_id:
+      type: string
+      description: ""
+      default: ""
+      nullable: false
+    br_token:
+      type: string
+      description: ""
+      default: q225QSrOZ2Fu0sRXa109stBWMBbT6BeN
+      nullable: false
+    br_items_per_page:
+      type: string
+      description: ""
+      default: "700"
+    br_view_id:
+      type: string
+      description: ""
+      default: ""
+    br_include:
+      type: string
+      description: >-
+        add fields names to be included (no space, separated with comma, like
+        this:
+
+        updatedFields,productId
+      default: ""
+  required:
+    - br_token
+    - br_table_id

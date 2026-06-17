@@ -1,0 +1,149 @@
+summary: batchUpdateBaserowPagination
+description: Receives array of objects (items) that will be modified and sent as
+  body to update Baserow rows (by patches - Baserow limits bulk update to 1000
+  objects). Object must include key 'id' with value of row number in Baserow.
+value:
+  modules:
+    - id: a
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: |
+          export async function main(
+            array_of_row_objects: any[],
+            num_objects_per_batch: number,
+          ) {
+            if (!Array.isArray(array_of_row_objects)) {
+              throw new Error("Input must be an array of objects");
+            }
+
+            const cleaned = array_of_row_objects
+
+            // חלוקה למנות
+            const size = num_objects_per_batch;
+            const chunks: Array<typeof cleaned> = [];
+
+            for (let i = 0; i < cleaned.length; i += size) {
+              chunks.push(cleaned.slice(i, i + size));
+            }
+
+            return chunks;
+          }
+        language: bun
+        input_transforms:
+          array_of_row_objects:
+            expr: flow_input.array_of_row_objects
+            type: javascript
+          num_objects_per_batch:
+            expr: flow_input.num_objects_per_batch
+            type: javascript
+      summary: filterAndBatchRows
+    - id: b
+      value:
+        type: forloopflow
+        modules:
+          - id: c
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                // Language: TypeScript (Bun)
+
+                // Node: patchBatchRelatedItemsFlag
+
+                // Body → { "items": updated_rows }
+
+
+                export async function main(
+                  br_table_id: string,
+                  br_token: string,
+                  updated_rows: any
+                ) {
+                  const url = `https://table.konimbo.co.il/api/database/rows/table/${br_table_id}/batch/?user_field_names=true`;
+
+                  const payload = { items: updated_rows };
+
+                  const response = await fetch(url, {
+                    method: "PATCH",
+                    headers: {
+                      "Content-Type": "application/json",
+                      Accept: "application/json",
+                      Authorization: `Token ${br_token}`,
+                    },
+                    body: JSON.stringify(payload),
+                  });
+
+                  const text = await response.text();
+                  let result: any;
+                  try { result = JSON.parse(text); } catch { result = text; }
+
+                  return {
+                    status: response.status,
+                    ok: response.ok,
+                    result,
+                    // best-effort count for convenience
+                    count: Array.isArray(updated_rows) ? updated_rows.length : 0,
+                    request: payload,
+                  };
+                }
+              language: bun
+              input_transforms:
+                br_token:
+                  expr: flow_input.br_token
+                  type: javascript
+                br_table_id:
+                  expr: flow_input.br_table_id
+                  type: javascript
+                updated_rows:
+                  expr: flow_input.iter.value
+                  type: javascript
+            summary: updateBaserow
+        iterator:
+          expr: results.a
+          type: javascript
+        parallel: false
+        skip_failures: true
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  order:
+    - num_objects_per_batch
+    - array_of_row_objects
+    - br_table_id
+    - br_token
+  properties:
+    array_of_row_objects:
+      type: array
+      description: ""
+      default: []
+      items:
+        type: string
+      nullable: false
+    br_table_id:
+      type: string
+      description: ""
+      default: ""
+      nullable: false
+    br_token:
+      type: string
+      description: ""
+      default: qXWLrBr0lvckL62oS9bopXMLOfxcBpIY
+      nullable: false
+    num_objects_per_batch:
+      type: number
+      description: ""
+      default: 500
+  required:
+    - array_of_row_objects
+    - br_token
+    - br_table_id

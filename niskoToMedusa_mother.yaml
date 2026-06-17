@@ -1,0 +1,134 @@
+summary: niskoToMedusa_mother
+description: "Mother flow: A' parentsNiskoToBaserow → C' childrenNiskoToBaserow
+  → Integration 1 parentsBaserowToMedusa"
+value:
+  modules:
+    - id: a
+      value:
+        path: u/itamarh/Nisko-Youleap/parentsNiskoToBaserow
+        type: flow
+        input_transforms:
+          br_token:
+            expr: flow_input.br_token
+            type: javascript
+          nisko_url:
+            expr: flow_input.nisko_parent_url
+            type: javascript
+          br_table_id:
+            expr: flow_input.br_parents_table_id
+            type: javascript
+          nisko_apikey:
+            expr: flow_input.nisko_apikey
+            type: javascript
+          br_items_per_page:
+            type: static
+            value: "700"
+      summary: parentsNiskoToBaserow
+    - id: c
+      value:
+        path: u/itamarh/Nisko-Youleap/childrenNiskoToBaserow
+        type: flow
+        input_transforms:
+          br_token:
+            expr: flow_input.br_token
+            type: javascript
+          nisko_url:
+            expr: flow_input.nisko_children_url
+            type: javascript
+          br_table_id:
+            expr: flow_input.br_children_table_id
+            type: javascript
+          nisko_apikey:
+            expr: flow_input.nisko_apikey
+            type: javascript
+          br_items_per_page:
+            type: static
+            value: "700"
+      summary: childrenNiskoToBaserow
+    - id: q
+      value:
+        path: u/itamarh/Nisko-Youleap/parentsbaserowtomedusa
+        type: flow
+        input_transforms:
+          br_token:
+            expr: flow_input.br_token
+            type: javascript
+            value: ""
+          br_view_id:
+            expr: flow_input.parents_updatedFields_brView
+            type: javascript
+            value: ""
+          br_table_id:
+            expr: flow_input.br_parents_table_id
+            type: javascript
+            value: "3366"
+          medusa_api_key:
+            expr: flow_input.medusa_api_key
+            type: javascript
+            value: ""
+          medusa_base_url:
+            expr: flow_input.medusa_base_url
+            type: javascript
+            value: https://konimbo-rms.youleap.com
+          children_table_id:
+            expr: flow_input.br_children_table_id
+            type: javascript
+            value: "3368"
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  order:
+    - br_token
+    - nisko_apikey
+    - nisko_parent_url
+    - nisko_children_url
+    - br_parents_table_id
+    - br_children_table_id
+    - parents_updatedFields_brView
+    - medusa_base_url
+    - medusa_api_key
+  properties:
+    br_token:
+      type: string
+      description: Baserow API token
+      default: q225QSrOZ2Fu0sRXa109stBWMBbT6BeN
+    nisko_apikey:
+      type: string
+      description: Nisko API key
+      default: a9313ed29bc7748efef96ee9added0a08b3c4791a4bd71fad9aac9a99af4c038
+    nisko_parent_url:
+      type: string
+      description: Nisko URL for parents (niskoFamily)
+      default: http://52.51.137.173/webservice/rest/niskoFamily
+    nisko_children_url:
+      type: string
+      description: Nisko URL for children (nisko)
+      default: http://52.51.137.173/webservice/rest/nisko
+    br_parents_table_id:
+      type: string
+      description: medusa_parents table
+      default: "3366"
+    br_children_table_id:
+      type: string
+      description: medusa_children table
+      default: "3368"
+    parents_updatedFields_brView:
+      type: string
+      description: Baserow view ID for parents_updatedFields (new view in table 3366)
+      default: "9295"
+    medusa_base_url:
+      type: string
+      description: Medusa base URL
+      default: https://migrationtest-youleap-rms.youleap.com/
+    medusa_api_key:
+      type: string
+      description: Medusa SK API key (sk_...)
+      default: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY3Rvcl9pZCI6InVzZXJfMDFLRkpIRjVRRTBWWlk3Wk1WUVNaTkVURjciLCJhY3Rvcl90eXBlIjoidXNlciIsImF1dGhfaWRlbnRpdHlfaWQiOiJhdXRoaWRfMDFLRkpIRjVWUVg3WVZLWTJEOUE5NjVIQ0IiLCJhdXRoX3Byb3ZpZGVyIjoiZW1haWxwYXNzIiwiYXBwX21ldGFkYXRhIjp7InVzZXJfaWQiOiJ1c2VyXzAxS0ZKSEY1UUUwVlpZN1pNVlFTWk5FVEY3In0sInVzZXJfbWV0YWRhdGEiOnt9LCJpYXQiOjE3ODE2NzE1ODksImV4cCI6MTc4MTc1Nzk4OX0.1QY4TwW3qhusnHNptlrObnwBzwKrDp9EE7OkAB9Y2tA
+  required:
+    - br_token
+    - nisko_apikey
+    - nisko_parent_url
+    - nisko_children_url
+    - parents_updatedFields_brView
+    - medusa_api_key
+tag: nativets

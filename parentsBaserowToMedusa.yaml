@@ -1,0 +1,779 @@
+summary: parentsBaserowToMedusa
+description: ""
+value:
+  modules:
+    - id: b
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: >
+          export async function main(medusa_base_url: string, medusa_api_key:
+          string) {
+            const limit = 500;
+            let offset = 0;
+            const medusa_map: Record<string, { product_id: string; variants: { id: string; sku: string }[] }> = {};
+
+            while (true) {
+              const url = `${medusa_base_url}/admin/products?limit=${limit}&offset=${offset}&fields=id%2C%2Avariants`;
+              const res = await fetch(url, {
+                headers: {
+                  "Authorization": `Bearer ${medusa_api_key}`,
+                  "Content-Type": "application/json",
+                },
+              });
+              if (!res.ok) {
+                const text = await res.text();
+                throw new Error(`Medusa ${res.status}: ${text.slice(0, 200)}`);
+              }
+              const data = await res.json();
+              const products: any[] = data.products ?? [];
+
+              for (const product of products) {
+                const variants: any[] = product.variants ?? [];
+                const firstSku = variants[0]?.sku;
+                if (firstSku) {
+                  medusa_map[firstSku] = {
+                    product_id: product.id,
+                    variants: variants.map((v: any) => ({ id: v.id, sku: v.sku ?? "" })),
+                  };
+                }
+              }
+
+              if (products.length < limit) break;
+              offset += limit;
+            }
+
+            return {
+              ok: true,
+              count: Object.keys(medusa_map).length,
+              medusa_map,
+            };
+          }
+        language: bun
+        input_transforms:
+          medusa_api_key:
+            expr: flow_input.medusa_api_key
+            type: javascript
+          medusa_base_url:
+            expr: flow_input.medusa_base_url
+            type: javascript
+      summary: getMedusaProductsBySku
+    - id: m
+      value:
+        path: u/itamarh/Nisko-Youleap/lib/baserowPaginationRaw
+        type: flow
+        input_transforms:
+          br_token:
+            expr: flow_input.br_token
+            type: javascript
+          br_include:
+            type: static
+            value: id,updatedFields,productId
+          br_view_id:
+            expr: flow_input.br_view_id
+            type: javascript
+          br_table_id:
+            expr: flow_input.br_table_id
+            type: javascript
+          br_items_per_page:
+            type: static
+            value: "700"
+    - id: e
+      value:
+        type: forloopflow
+        squash: false
+        modules:
+          - id: i
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                export async function main(updatedFields: string |
+                Record<string, any>) {
+                  let parsed: Record<string, any>;
+                  if (typeof updatedFields === "string") {
+                    try { parsed = JSON.parse(updatedFields); } catch { parsed = {}; }
+                  } else {
+                    parsed = updatedFields ?? {};
+                  }
+                  return { updatedFields: parsed };
+                }
+              language: bun
+              input_transforms:
+                updatedFields:
+                  expr: flow_input.iter.value.updatedFields
+                  type: javascript
+            summary: parseObjFields
+          - id: n
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                export async function main(icons: any) {
+                  if (!icons) return { icons: [] };
+                  let parsed = icons;
+                  if (typeof icons === "string") {
+                    try { parsed = JSON.parse(icons); } catch { return { icons: [] }; }
+                  }
+                  if (Array.isArray(parsed)) return { icons: parsed };
+                  const result = Object.entries(parsed).map(([filename, val]: [string, any]) => ({
+                    filename,
+                    alt: val?.alt ?? filename,
+                    url: val?.url ?? "",
+                  }));
+                  return { icons: result };
+                }
+              language: bun
+              input_transforms:
+                icons:
+                  expr: results.i.updatedFields.icons
+                  type: javascript
+            summary: handleIconsLambda
+          - id: o
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                export async function main(updatedFields: Record<string, any>) {
+                  const images: { url: string; position: number; alt: string }[] = [];
+                  const additional: string[] = Array.isArray(updatedFields?.additionalImages)
+                    ? updatedFields.additionalImages
+                    : [];
+                  for (let i = 1; i <= 12; i++) {
+                    const url = updatedFields?.[`image${i}`];
+                    if (url && typeof url === "string" && url.trim()) {
+                      images.push({ url: url.trim(), position: i, alt: `תמונה ${i}` });
+                    }
+                  }
+                  const seen = new Set(images.map((img) => img.url));
+                  for (const url of additional) {
+                    if (url && !seen.has(url)) {
+                      images.push({ url, position: images.length + 1, alt: `תמונה ${images.length + 1}` });
+                      seen.add(url);
+                    }
+                  }
+                  return { images };
+                }
+              language: bun
+              input_transforms:
+                updatedFields:
+                  expr: results.i.updatedFields
+                  type: javascript
+            summary: handleImages
+          - id: e2
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                export async function main(
+                  br_token: string,
+                  children_table_id: string,
+                  dad_product_id: string
+                ) {
+                  const url =
+                    `https://api.baserow.io/api/database/rows/table/${children_table_id}/` +
+                    `?user_field_names=true&filter__dadID__equal=${encodeURIComponent(dad_product_id)}&size=200`;
+
+                  const res = await fetch(url, {
+                    headers: {
+                      Authorization: `Token ${br_token}`,
+                      "Content-Type": "application/json",
+                    },
+                  });
+
+                  const data = await res.json();
+                  const children: any[] = data.results ?? [];
+
+                  return {
+                    ok: res.ok,
+                    count: children.length,
+                    children,
+                  };
+                }
+              language: bun
+              input_transforms:
+                br_token:
+                  expr: flow_input.br_token
+                  type: javascript
+                dad_product_id:
+                  expr: flow_input.iter.value.productId
+                  type: javascript
+                children_table_id:
+                  expr: flow_input.children_table_id
+                  type: javascript
+            summary: fetchChildrenFromBaserow
+          - id: e3
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                export async function main(children: any[], dad_product_id:
+                string) {
+                  if (!Array.isArray(children) || children.length === 0) {
+                    return {
+                      variants: [
+                        {
+                          title: "Default",
+                          sku: dad_product_id,
+                          prices: [{ currency_code: "ils", amount: 0 }],
+                          options: { "מק״ט": "Default" },
+                          manage_inventory: false,
+                        },
+                      ],
+                    };
+                  }
+
+                  const variants = children.map((child: any) => ({
+                    title: child.title ?? child.codeItem ?? "Variant",
+                    sku: child.codeItem ?? null,
+                    prices: [{ currency_code: "ils", amount: 0 }],
+                    options: { "מק״ט": child.codeItem ?? "Default" },
+                    manage_inventory: false,
+                    metadata: {
+                      baserow_child_id: child.id,
+                      barcode: child.barcode ?? null,
+                    },
+                  }));
+
+                  return { variants };
+                }
+              language: bun
+              input_transforms:
+                children:
+                  expr: results.e2.children
+                  type: javascript
+                dad_product_id:
+                  expr: flow_input.iter.value.productId
+                  type: javascript
+            summary: buildVariantsPayload
+          - id: j
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                export async function main(
+                  updatedFields: Record<string, any>,
+                  uploadedIcons: any[],
+                  imagePayload: { images?: { url: string; position: number; alt: string }[] } | null,
+                  variants: any[]
+                ) {
+                  const images = imagePayload?.images ?? [];
+
+                  const metadata: Record<string, any> = {};
+                  if (updatedFields?.ITCL)                 metadata.store_category_title   = updatedFields.ITCL;
+                  if (updatedFields?.familyName)            metadata.family_name            = updatedFields.familyName;
+                  if (updatedFields?.familyFields)          metadata.family_fields          = updatedFields.familyFields;
+                  if (updatedFields?.FamilyPage)            metadata.pdf_series             = updatedFields.FamilyPage;
+                  if (updatedFields?.FamilyPageAccessible)  metadata.pdf_series_acc         = updatedFields.FamilyPageAccessible;
+                  if (updatedFields?.approvedProducts)      metadata.approved_products      = updatedFields.approvedProducts;
+                  if (updatedFields?.supplementaryProducts) metadata.supplementary_products = updatedFields.supplementaryProducts;
+                  if (uploadedIcons?.length)                metadata.icons                  = JSON.stringify(uploadedIcons);
+
+                  return {
+                    title:       updatedFields?.title ?? "",
+                    handle:      updatedFields?.productId ?? undefined,
+                    description: updatedFields?.klali ?? "",
+                    status:      "published",
+                    thumbnail:   images[0]?.url ?? null,
+                    images:      images.map((img) => ({ url: img.url })),
+                    options:     [{ title: "מק״ט", values: ["Default"] }],
+                    variants,
+                    metadata,
+                  };
+                }
+              language: bun
+              input_transforms:
+                variants:
+                  expr: results.e3.variants
+                  type: javascript
+                imagePayload:
+                  expr: results.o
+                  type: javascript
+                updatedFields:
+                  expr: results.i.updatedFields
+                  type: javascript
+                uploadedIcons:
+                  expr: results.n.icons
+                  type: javascript
+            summary: mergeAllFields
+          - id: d
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                export async function main(
+                  baserow_info: { productId: string; id: number },
+                  medusa_map: Record<string, { product_id: string; variants: { id: string; sku: string }[] }>
+                ) {
+                  const productId = baserow_info.productId;
+                  const existing = medusa_map[productId];
+
+                  return {
+                    isNew:          !existing,
+                    medusaId:       existing?.product_id ?? null,
+                    medusaVariants: existing?.variants ?? [],
+                  };
+                }
+              language: bun
+              input_transforms:
+                medusa_map:
+                  expr: results.b.medusa_map
+                  type: javascript
+                baserow_info:
+                  expr: flow_input.iter.value
+                  type: javascript
+            summary: checkExistMedusa
+          - id: f
+            value:
+              type: branchone
+              default:
+                - id: h
+                  retry:
+                    constant:
+                      seconds: 5
+                      attempts: 1
+                    exponential:
+                      seconds: 0
+                      attempts: 0
+                      multiplier: 1
+                      random_factor: null
+                  value:
+                    lock: |-
+                      {
+                        "dependencies": {}
+                      }
+                      //bun.lock
+                      <empty>
+                    type: rawscript
+                    content: >
+                      export async function main(
+                        medusa_base_url: string,
+                        medusa_api_key: string,
+                        product_payload: any,
+                        medusa_id: string,
+                        medusa_variants: { id: string; sku: string }[],
+                        loopIndex: number,
+                        row_num: number
+                      ) {
+                        const headers = {
+                          "Authorization": `Bearer ${medusa_api_key}`,
+                          "Content-Type": "application/json",
+                        };
+
+                        const variantsBySku: Record<string, string> = {};
+                        for (const v of medusa_variants) { if (v.sku) variantsBySku[v.sku] = v.id; }
+
+                        const variantsWithIds = (product_payload.variants ?? []).map((v: any) => {
+                          const existingId = v.sku ? variantsBySku[v.sku] : undefined;
+                          return existingId ? { ...v, id: existingId } : v;
+                        });
+
+                        const { variants: _v, options: _o, ...productFields } = product_payload;
+
+                        const body = {
+                          update: [{
+                            id: medusa_id,
+                            ...productFields,
+                            variants: variantsWithIds,
+                          }],
+                        };
+
+                        const res = await fetch(`${medusa_base_url}/admin/v1/products/batch`, {
+                          method: "POST",
+                          headers,
+                          body: JSON.stringify(body),
+                        });
+
+                        const text = await res.text();
+                        let result: any;
+                        try { result = JSON.parse(text); } catch { result = text; }
+
+                        return {
+                          status: res.status,
+                          ok:     res.ok,
+                          row_num,
+                          update: true,
+                          index:  loopIndex,
+                          result,
+                          sent:   body,
+                          node:   "updateProductMedusa",
+                        };
+                      }
+                    language: bun
+                    input_transforms:
+                      row_num:
+                        expr: flow_input.iter.value.id
+                        type: javascript
+                      loopIndex:
+                        expr: flow_input.iter.index
+                        type: javascript
+                      medusa_id:
+                        expr: results.d.medusaId
+                        type: javascript
+                      medusa_api_key:
+                        expr: flow_input.medusa_api_key
+                        type: javascript
+                      medusa_base_url:
+                        expr: flow_input.medusa_base_url
+                        type: javascript
+                      medusa_variants:
+                        expr: results.d.medusaVariants
+                        type: javascript
+                      product_payload:
+                        expr: results.j
+                        type: javascript
+                  summary: updateProductMedusa
+                  continue_on_error: false
+              branches:
+                - expr: results.d.isNew
+                  modules:
+                    - id: g
+                      retry:
+                        constant:
+                          seconds: 5
+                          attempts: 1
+                        exponential:
+                          seconds: 0
+                          attempts: 0
+                          multiplier: 1
+                          random_factor: null
+                      value:
+                        lock: |-
+                          {
+                            "dependencies": {}
+                          }
+                          //bun.lock
+                          <empty>
+                        type: rawscript
+                        content: >
+                          export async function main(
+                            medusa_base_url: string,
+                            medusa_api_key: string,
+                            product_payload: any,
+                            loopIndex: number,
+                            row_num: number
+                          ) {
+                            const url = `${medusa_base_url}/admin/v1/products/batch`;
+                            const body = { create: [product_payload] };
+
+                            const res = await fetch(url, {
+                              method: "POST",
+                              headers: {
+                                "Authorization": `Bearer ${medusa_api_key}`,
+                                "Content-Type": "application/json",
+                              },
+                              body: JSON.stringify(body),
+                            });
+
+                            const text = await res.text();
+                            let result: any;
+                            try { result = JSON.parse(text); } catch { result = text; }
+
+                            return {
+                              status: res.status,
+                              ok:     res.ok,
+                              row_num,
+                              create: true,
+                              index:  loopIndex,
+                              result,
+                              sent:   body,
+                              node:   "createProductMedusa",
+                            };
+                          }
+                        language: bun
+                        input_transforms:
+                          row_num:
+                            expr: flow_input.iter.value.id
+                            type: javascript
+                          loopIndex:
+                            expr: flow_input.iter.index
+                            type: javascript
+                          medusa_api_key:
+                            expr: flow_input.medusa_api_key
+                            type: javascript
+                          medusa_base_url:
+                            expr: flow_input.medusa_base_url
+                            type: javascript
+                          product_payload:
+                            expr: results.j
+                            type: javascript
+                      summary: createProductMedusa
+                      continue_on_error: false
+                    - id: g2
+                      value:
+                        lock: |-
+                          {
+                            "dependencies": {}
+                          }
+                          //bun.lock
+                          <empty>
+                        type: rawscript
+                        content: >
+                          export async function main(
+                            br_token: string,
+                            br_table_id: string,
+                            children_table_id: string,
+                            row_num: number,
+                            create_result: any,
+                            children: any[]
+                          ) {
+                            if (!create_result?.ok) return { ok: false, skipped: true };
+
+                            const createdProduct = create_result?.result?.created?.[0];
+                            if (!createdProduct) return { ok: false, error: "no product in response" };
+
+                            const baseUrl = "https://api.baserow.io/api/database/rows/table";
+                            const headers = {
+                              Authorization: `Token ${br_token}`,
+                              "Content-Type": "application/json",
+                            };
+
+                            await fetch(`${baseUrl}/${br_table_id}/${row_num}/?user_field_names=true`, {
+                              method: "PATCH",
+                              headers,
+                              body: JSON.stringify({ medusa_product_id: createdProduct.id }),
+                            });
+
+                            const variantsBySku: Record<string, string> = {};
+                            for (const v of (createdProduct.variants ?? [])) {
+                              if (v.sku) variantsBySku[v.sku] = v.id;
+                            }
+
+                            for (const child of (children ?? [])) {
+                              const variantId = variantsBySku[child.codeItem];
+                              if (variantId && child.id) {
+                                await fetch(`${baseUrl}/${children_table_id}/${child.id}/?user_field_names=true`, {
+                                  method: "PATCH",
+                                  headers,
+                                  body: JSON.stringify({ medusa_variant_id: variantId }),
+                                });
+                              }
+                            }
+
+                            return {
+                              ok: true,
+                              medusa_product_id: createdProduct.id,
+                              variants_saved: Object.keys(variantsBySku).length,
+                            };
+                          }
+                        language: bun
+                        input_transforms:
+                          row_num:
+                            expr: flow_input.iter.value.id
+                            type: javascript
+                          br_token:
+                            expr: flow_input.br_token
+                            type: javascript
+                          children:
+                            expr: results.e2.children
+                            type: javascript
+                          br_table_id:
+                            expr: flow_input.br_table_id
+                            type: javascript
+                          create_result:
+                            expr: results.g
+                            type: javascript
+                          children_table_id:
+                            expr: flow_input.children_table_id
+                            type: javascript
+                      summary: saveMedusaIdsToBaserow
+                      continue_on_error: true
+                  summary: newProduct
+                  parallel: false
+                  skip_failure: true
+        iterator:
+          expr: results.m
+          type: javascript
+        parallel: false
+        skip_failures: true
+      summary: updatedFields
+    - id: r
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: |
+          export async function main(requests: any) {
+            const okay: any[] = [];
+            const error: any[] = [];
+
+            for (const req of (requests ?? [])) {
+              const result: any = {
+                row_num: req?.row_num,
+                index:   req?.index,
+              };
+
+              if (req?.status === 200 || req?.ok === true) {
+                if (req.create) result.create = true;
+                if (req.update) result.update = true;
+                okay.push(result);
+              } else {
+                error.push({
+                  row_num: req?.row_num,
+                  status:  req?.status,
+                  message: req?.result?.message ?? "Unknown error",
+                  node:    req?.node,
+                  index:   req?.index,
+                });
+              }
+            }
+
+            return { okay, error };
+          }
+        language: bun
+        input_transforms:
+          requests:
+            expr: results.e
+            type: javascript
+      summary: filterByStatus
+    - id: t
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: >
+          export async function main(results: any[], isBoolean: boolean,
+          field_name: string) {
+            if (!Array.isArray(results)) throw new Error("results must be an array");
+            return results
+              .filter(r => r.row_num !== undefined && r.row_num !== null)
+              .map(r => ({ id: r.row_num, [field_name]: isBoolean ? false : "" }));
+          }
+        language: bun
+        input_transforms:
+          results:
+            expr: results.r.okay
+            type: javascript
+          isBoolean:
+            type: static
+            value: false
+          field_name:
+            type: static
+            value: updatedFields
+      summary: modifyBaserowPayload
+    - id: u
+      value:
+        path: u/itamarh/Nisko-Youleap/lib/batchUpdateBaserowPagination
+        type: flow
+        input_transforms:
+          br_token:
+            expr: flow_input.br_token
+            type: javascript
+          br_table_id:
+            expr: flow_input.br_table_id
+            type: javascript
+          array_of_row_objects:
+            expr: results.t
+            type: javascript
+          num_objects_per_batch:
+            type: static
+            value: 500
+    - id: s
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: |
+          export async function main(results: any) {
+            return results;
+          }
+        language: bun
+        input_transforms:
+          results:
+            expr: results.r
+            type: javascript
+      summary: outputResults
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  order:
+    - br_table_id
+    - br_token
+    - br_view_id
+    - children_table_id
+    - medusa_base_url
+    - medusa_api_key
+  properties:
+    br_table_id:
+      type: string
+      description: Baserow parents table ID (medusa_parents = 3366)
+      default: "3366"
+    br_token:
+      type: string
+      description: Baserow API token
+      default: q225QSrOZ2Fu0sRXa109stBWMBbT6BeN
+    br_view_id:
+      type: string
+      description: Baserow view ID (parents_updatedFields)
+      default: "9295"
+    children_table_id:
+      type: string
+      description: Baserow children table ID (medusa_children = 3368)
+      default: "3368"
+    medusa_base_url:
+      type: string
+      description: Medusa base URL
+      default: https://migrationtest-youleap-rms.youleap.com
+    medusa_api_key:
+      type: string
+      description: Medusa SK API key (sk_...)
+      default: ""
+  required:
+    - br_table_id
+    - br_token
+    - br_view_id
+    - children_table_id
+    - medusa_base_url
+    - medusa_api_key

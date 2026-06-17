@@ -1,0 +1,1405 @@
+summary: parentsNiskoToBaserow
+description: ""
+value:
+  modules:
+    - id: aj
+      value:
+        path: u/itamarh/Nisko-Youleap/lib/baserowPaginationRaw
+        type: flow
+        input_transforms:
+          br_token:
+            expr: flow_input.nisko_apikey
+            type: javascript
+            value: qXWLrBr0lvckL62oS9bopXMLOfxcBpIY
+          br_include:
+            type: static
+            value: productId
+          br_view_id:
+            type: static
+            value: ""
+          br_table_id:
+            expr: flow_input.br_table_id
+            type: javascript
+            value: ""
+          br_items_per_page:
+            expr: flow_input.br_items_per_page
+            type: javascript
+            value: "700"
+    - id: d
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: >
+          // Language: TypeScript (Bun)
+
+          // Input: baserow_results (any of: array of rows, {results: [...]},
+          {result:{results: [...]}} or {pages:[{result:{results: [...]}}...]})
+
+          // Output: [{ "<productId>": { row_num: <id> } }, ... ]
+
+
+          export async function main(
+            baserow_results: any
+          ): Promise<Array<Record<string, { row_num: number }>>> {
+            // Recursively find the first array of objects that look like rows (have an `id`)
+            function findRows(x: any): any[] | null {
+              if (Array.isArray(x)) {
+                if (x.length > 0 && typeof x[0] === "object" && x[0] !== null && "id" in x[0]) {
+                  return x;
+                }
+                for (const v of x) {
+                  const r = findRows(v);
+                  if (r) return r;
+                }
+                return null;
+              }
+              if (x && typeof x === "object") {
+                for (const v of Object.values(x)) {
+                  const r = findRows(v);
+                  if (r) return r;
+                }
+              }
+              return null;
+            }
+
+            const rows = findRows(baserow_results) ?? [];
+
+            const out: Array<Record<string, { row_num: number }>> = [];
+            for (const r of rows) {
+              const code = r?.productId ?? r?.productId ?? r?.code;   // support slight naming variations
+              const id   = Number(r?.id);
+
+              if (code == null || String(code).trim() === "") continue;
+              if (!Number.isFinite(id)) continue;
+
+              // Use the **value** of productId as the key
+              out.push({ [String(code)]: { row_num: id } });
+            }
+
+            return out;
+          }
+        language: bun
+        input_transforms:
+          baserow_results:
+            expr: results.aj
+            type: javascript
+      summary: createBaserowHashObj
+    - id: parentIdsNisko
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: |
+          // Language: TypeScript (Bun)
+          export async function main(
+            nisko_apikey: string,
+            nisko_url: string
+          ) {
+            const url = `${nisko_url}?apikey=${nisko_apikey}`;
+
+          console.log("url", url);
+
+            const response = await fetch(url, { method: "GET" });
+            const text = await response.text();
+
+            let result: any;
+            try {
+              result = JSON.parse(text);
+            } catch {
+              throw new Error("Response was not valid JSON: " + text);
+            }
+
+            // The API actually wraps the array under `data`
+            if (Array.isArray(result?.data)) {
+              const ids = result.data.slice(0,30).map((obj: any) => obj.id);
+               return { parentIds: ids };
+            }
+
+            // fallback: return full result if shape is unexpected
+              return { parentIds: result };
+          }
+        language: bun
+        input_transforms:
+          nisko_url:
+            expr: flow_input.nisko_url
+            type: javascript
+          nisko_apikey:
+            expr: flow_input.nisko_apikey
+            type: javascript
+      summary: getCodesListNisko
+    - id: i
+      value:
+        type: forloopflow
+        squash: false
+        modules:
+          - id: v
+            value:
+              lock: |-
+                {
+                  "dependencies": {}
+                }
+                //bun.lock
+                <empty>
+              type: rawscript
+              content: >
+                // Language: TypeScript (Bun)
+
+                export async function main(
+                  nisko_apikey: string,
+                  product_id: string | number,
+                  nisko_url: string,
+                  include_tech = true // set true to get "tech" in the response
+                ) {
+                  const base = nisko_url.replace(/\/$/, "");
+                  const qs = new URLSearchParams({ apikey: String(nisko_apikey) });
+                  // if (include_tech) {
+                  //   qs.set("tech", "1");
+                  //   // some deployments also accept ttech=1; harmless to send both
+                  //   qs.set("ttech", "1");
+                  // }
+
+                  const url = `${base}/${encodeURIComponent(String(product_id))}?${qs.toString()}`;
+                  console.log('url', url);
+                  const response = await fetch(url, { method: "GET" });
+
+                  const text = await response.text();
+                  let result: any;
+                  try {
+                    result = JSON.parse(text);
+                  } catch {
+                    throw new Error("Response was not valid JSON: " + text);
+                  }
+
+                  return result; // now includes `tech` when include_tech = true
+                }
+              language: bun
+              input_transforms:
+                nisko_url:
+                  expr: flow_input.nisko_url
+                  type: javascript
+                product_id:
+                  expr: flow_input.iter.value
+                  type: javascript
+                include_tech:
+                  type: static
+                  value: true
+                nisko_apikey:
+                  expr: flow_input.nisko_apikey
+                  type: javascript
+            summary: getProductInfoNisko
+          - id: ak
+            value:
+              type: branchone
+              default:
+                - id: an
+                  value:
+                    lock: |-
+                      {
+                        "dependencies": {}
+                      }
+                      //bun.lock
+                      <empty>
+                    type: rawscript
+                    content: >
+                      // import * as wmill from "windmill-client"
+
+
+                      export async function main(
+                        konimbo_code: string, 
+                        message: string,
+                        loopIndex: number) {
+                        return {konimbo_code: konimbo_code, success: false, message: message, index: loopIndex}
+                      }
+                    language: bun
+                    input_transforms:
+                      message:
+                        expr: results.v.data.msg
+                        type: javascript
+                      loopIndex:
+                        expr: flow_input.iter.index
+                        type: javascript
+                      konimbo_code:
+                        expr: flow_input.iter.value
+                        type: javascript
+                  summary: outputNiskoProductNotFound
+              branches:
+                - expr: results.v.success
+                  modules:
+                    - id: ap
+                      value:
+                        lock: |-
+                          {
+                            "dependencies": {}
+                          }
+                          //bun.lock
+                          <empty>
+                        type: rawscript
+                        content: >
+                          export async function main(title: string, category:
+                          string) {
+                            const missing: string[] = [];
+
+                            if (!title || title.trim() === "") {
+                              missing.push("title (FamilyName)");
+                            }
+
+                            if (!category || category.trim() === "") {
+                              missing.push("category (ITCL_name)");
+                            }
+
+                            if (missing.length === 0) {
+                              return { status: true };
+                            }
+
+                            return {
+                              status: false,
+                              message: missing.join(" and ") + " is missing"
+                            };
+                          }
+                        language: bun
+                        input_transforms:
+                          title:
+                            expr: results.v.data.FamilyName
+                            type: javascript
+                          category:
+                            expr: results.v.data.ITCL_name
+                            type: javascript
+                      summary: titleCategoryCheck
+                    - id: ao
+                      value:
+                        type: branchone
+                        default:
+                          - id: aq
+                            value:
+                              lock: |-
+                                {
+                                  "dependencies": {}
+                                }
+                                //bun.lock
+                                <empty>
+                              type: rawscript
+                              content: |
+                                // import * as wmill from "windmill-client"
+
+                                export async function main(
+                                  konimbo_code: string,
+                                  message: string,
+                                  loopIndex: number) {
+                                  return {
+                                    konimbo_code: konimbo_code, 
+                                    success: false, 
+                                    message: message, 
+                                    index: loopIndex}
+                                }
+                              language: bun
+                              input_transforms:
+                                message:
+                                  expr: results.ap.message
+                                  type: javascript
+                                loopIndex:
+                                  expr: flow_input.iter.index
+                                  type: javascript
+                                konimbo_code:
+                                  expr: flow_input.iter.value
+                                  type: javascript
+                            summary: outputNiskoProductMissingData
+                        branches:
+                          - expr: results.ap.status
+                            modules:
+                              - id: r
+                                value:
+                                  lock: |-
+                                    {
+                                      "dependencies": {}
+                                    }
+                                    //bun.lock
+                                    <empty>
+                                  type: rawscript
+                                  content: >
+                                    // Language: TypeScript (Bun)
+
+                                    export async function main(
+                                      nisko_input: Record<string, any>
+                                    ) {
+                                      const KEY_MAP: Record<string, string> = {
+                                        approvedProducts: "approvedProducts",
+                                        ITCL_name: "ITCL",
+                                        id: "productId",
+                                        Koteret: "familyName",
+                                        Image1: "image1",
+                                        Image2: "image2",
+                                        Image3: "image3",
+                                        Image4: "image4",
+                                        Image5: "image5",
+                                        Image6: "image6",
+                                        Image7: "image7",
+                                        Image8: "image8",
+                                        Image9: "image9",
+                                        Image10: "image10",
+                                        Image11: "image11",
+                                        Image12: "image12",
+                                        additionalImages: "additionalImages",
+                                        Klali: "klali",
+                                        Icons: "icons",
+                                        FamilyName: "title",
+                                        supplementaryProducts: "supplementaryProducts"
+                                      };
+
+                                      const sanitizeString = (s: string) =>
+                                        s.replace(/\u0000/g, "").trim();
+
+                                      const isEmptyObject = (o: any) =>
+                                        o &&
+                                        typeof o === "object" &&
+                                        !Array.isArray(o) &&
+                                        Object.keys(o).length === 0;
+
+                                      const convertValue = (value: any) => {
+                                        if (value == null) return "";
+                                        if (typeof value === "string") return sanitizeString(value);
+                                        if (Array.isArray(value))
+                                          return value.length === 0 ? "" : JSON.stringify(value);
+                                        if (typeof value === "object")
+                                          return isEmptyObject(value) ? "" : JSON.stringify(value);
+                                        if (typeof value === "number")
+                                          return Number.isFinite(value) ? String(value) : "";
+                                        if (typeof value === "boolean") return String(value);
+                                        return String(value ?? "");
+                                      };
+
+                                      const out: Record<string, any> = {};
+
+                                      // --- SPECIAL CASES ---
+
+                                      // familyFields
+                                      if (Array.isArray(nisko_input.familyFields)) {
+                                        const captions = nisko_input.familyFields
+                                          .map((f: any) =>
+                                            f && typeof f.heb_caption === "string"
+                                              ? sanitizeString(f.heb_caption)
+                                              : ""
+                                          )
+                                          .filter((t: string) => t.length > 0)
+                                          .join(", ");
+                                        out.familyFields = captions || "";
+                                      } else {
+                                        out.familyFields = "";
+                                      }
+
+                                      // FamilyPageAccessible
+                                      if (
+                                        nisko_input.FamilyPageAccessible &&
+                                        typeof nisko_input.FamilyPageAccessible.filePath === "string"
+                                      ) {
+                                        out.FamilyPageAccessible = sanitizeString(
+                                          nisko_input.FamilyPageAccessible.filePath
+                                        );
+                                      } else {
+                                        out.FamilyPageAccessible = "";
+                                      }
+
+                                      // FamilyPage
+                                      if (
+                                        nisko_input.FamilyPage &&
+                                        typeof nisko_input.FamilyPage.filePath === "string"
+                                      ) {
+                                        out.FamilyPage = sanitizeString(
+                                          nisko_input.FamilyPage.filePath
+                                        );
+                                      } else {
+                                        out.FamilyPage = "";
+                                      }
+
+                                      // --- SPECIAL CASE: approvedProducts as TEXT "\r\n" separator ---
+                                      // IMPORTANT: this outputs the literal string "\r\n", not a CR-only character
+                                      if (Array.isArray(nisko_input.approvedProducts)) {
+                                        out.approvedProducts = nisko_input.approvedProducts
+                                          .map((v: any) => String(v).trim())
+                                          .filter((v: string) => v.length > 0)
+                                          .join("\r\n");
+                                      } else {
+                                        out.approvedProducts = "";
+                                      }
+
+                                      // --- Main logic ---
+                                      for (const [srcKey, targetKey] of Object.entries(KEY_MAP)) {
+                                        // skip approvedProducts (already handled above)
+                                        if (srcKey === "approvedProducts") continue;
+
+                                        const valueExists = Object.prototype.hasOwnProperty.call(
+                                          nisko_input,
+                                          srcKey
+                                        );
+                                        const value = valueExists
+                                          ? convertValue(nisko_input[srcKey])
+                                          : "";
+
+                                        // skip empty additionalImages
+                                        if (srcKey === "additionalImages") {
+                                          const val = nisko_input[srcKey];
+                                          if (!val || (Array.isArray(val) && val.length === 0)) continue;
+                                          out[targetKey] = convertValue(val);
+                                          continue;
+                                        }
+
+                                        out[targetKey] = value;
+                                      }
+
+                                      return out;
+                                    }
+                                  language: bun
+                                  input_transforms:
+                                    nisko_input:
+                                      expr: results.v.data
+                                      type: javascript
+                                summary: mapNiskoKeys
+                              - id: w
+                                value:
+                                  lock: |-
+                                    {
+                                      "dependencies": {}
+                                    }
+                                    //bun.lock
+                                    <empty>
+                                  type: rawscript
+                                  content: >
+                                    // Language: TypeScript (Bun)
+
+                                    // Flattener: JSON-stringify numbers too;
+                                    arrays/objects stringified; strings
+                                    sanitized;
+
+                                    //            NO date parsing logic.
+
+
+                                    export async function main(mapped:
+                                    Record<string, any>) {
+                                      const out: Record<string, any> = {};
+
+                                      // Remove null-bytes and trim
+                                      const sanitizeString = (s: string) => s.replace(/\u0000/g, "").trim();
+
+                                      const isEmptyObject = (o: any) =>
+                                        o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).length === 0;
+
+                                      // Treat arrays with only "empty" items as empty too
+                                      const isEmptyArrayDeep = (arr: any[]): boolean =>
+                                        arr.length === 0 ||
+                                        arr.every((el) =>
+                                          el == null ||
+                                          (typeof el === "string" && !sanitizeString(el)) ||
+                                          (Array.isArray(el) && isEmptyArrayDeep(el)) ||
+                                          (typeof el === "object" && !Array.isArray(el) && Object.keys(el).length === 0)
+                                        );
+
+                                      const safeStringify = (v: any) => {
+                                        try { return JSON.stringify(v); }
+                                        catch { return JSON.stringify(String(v)); }
+                                      };
+
+                                      // Convert value by type. No date parsing.
+                                      const convert = (v: any) => {
+                                        if (v == null) return { omit: true as const };
+
+                                        if (typeof v === "string") {
+                                          const t = sanitizeString(v);
+                                          return t ? { omit: false as const, v: t } : { omit: true as const };
+                                        }
+
+                                        if (Array.isArray(v)) {
+                                          return isEmptyArrayDeep(v)
+                                            ? { omit: false as const, v: "" }
+                                            : { omit: false as const, v: safeStringify(v) };
+                                        }
+
+                                        if (typeof v === "object") {
+                                          return isEmptyObject(v)
+                                            ? { omit: true as const }
+                                            : { omit: false as const, v: safeStringify(v) };
+                                        }
+
+                                        if (typeof v === "number") {
+                                          // Requested change: numbers should be JSON-stringified too
+                                          return Number.isFinite(v)
+                                            ? { omit: false as const, v: safeStringify(v) } // e.g., 123 -> "123"
+                                            : { omit: true as const };
+                                        }
+
+                                        if (typeof v === "boolean") {
+                                          // Keep booleans as booleans
+                                          return { omit: false as const, v };
+                                        }
+
+                                        // Fallback for exotic types
+                                        return { omit: false as const, v: safeStringify(v) };
+                                      };
+
+                                      for (const [key, value] of Object.entries(mapped ?? {})) {
+                                        const res = convert(value);
+                                        out[key] = res.omit ? "" : res.v;
+                                      }
+
+                                      return out;
+                                    }
+                                  language: bun
+                                  input_transforms:
+                                    mapped:
+                                      expr: results.r
+                                      type: javascript
+                                summary: flattenFieldsValues
+                              - id: k
+                                value:
+                                  lock: |-
+                                    {
+                                      "dependencies": {}
+                                    }
+                                    //bun.lock
+                                    <empty>
+                                  type: rawscript
+                                  content: >
+                                    // Language: TypeScript (Bun)
+
+                                    export async function main(
+                                      baserow_id: number | string,        // Loop → value
+                                      baserow_ids: Array<Record<string, any>> // always an array per your note
+                                     // table_count?: number                // optional: results.a.count
+                                    ): Promise<
+                                      | { baserow_id: number | string; does_exist: true; row_num: number | undefined }
+                                      | { baserow_id: number | string; does_exist: false }
+                                    > {
+                                      const key = String(baserow_id);
+
+                                      // If table has no rows, the id cannot exist
+                                      // if (typeof table_count === "number" && table_count === 0) {
+                                      //   return { baserow_id, does_exist: false };
+                                      // }
+
+                                      // If the array is empty, no ids to match
+                                      if (!Array.isArray(baserow_ids) || baserow_ids.length === 0) {
+                                        return { baserow_id, does_exist: false };
+                                      }
+
+                                      // Your array holds one (or few) objects; flatten into a single map
+                                      const map: Record<string, any> = Object.assign({}, ...baserow_ids);
+
+                                      // Quick miss
+                                      if (!map || !Object.prototype.hasOwnProperty.call(map, key)) {
+                                        return { baserow_id, does_exist: false };
+                                      }
+
+                                      // Found → normalize row_num
+                                      const entry = map[key];
+                                      const row_num =
+                                        typeof entry?.row_num === "number"
+                                          ? entry.row_num
+                                          : entry?.row_num != null
+                                          ? Number(entry.row_num)
+                                          : undefined;
+
+                                      return { baserow_id, does_exist: true, row_num };
+                                    }
+                                  language: bun
+                                  input_transforms:
+                                    baserow_id:
+                                      expr: flow_input.iter.value
+                                      type: javascript
+                                    baserow_ids:
+                                      expr: results.d
+                                      type: javascript
+                                summary: mapNewOrExistingBaserow
+                              - id: n
+                                value:
+                                  type: branchone
+                                  default:
+                                    - id: s
+                                      value:
+                                        lock: |-
+                                          {
+                                            "dependencies": {}
+                                          }
+                                          //bun.lock
+                                          <empty>
+                                        type: rawscript
+                                        content: >-
+                                          // Language: TypeScript (Bun)
+
+                                          export async function main(
+                                            br_table_id: string,
+                                            br_token: string,
+                                            loopIndex: number,
+                                            nisko_obj: Record<string, any>
+                                          ) {
+                                            const url = `https://table.konimbo.co.il/api/database/rows/table/${br_table_id}/?user_field_names=true`;
+
+                                            // Add audit field with JSON of exactly what changed
+                                            const payload = {
+                                              ...nisko_obj,
+                                              updatedFields: JSON.stringify(nisko_obj)
+                                            };
+
+                                              // Handle supplementaryProducts which may come as stringified array
+                                            if (nisko_obj.supplementaryProducts) {
+                                              let parsed: any;
+
+                                              if (typeof nisko_obj.supplementaryProducts === "string") {
+                                                try {
+                                                  parsed = JSON.parse(nisko_obj.supplementaryProducts);
+                                                } catch {
+                                                  parsed = null;
+                                                }
+                                              } else {
+                                                parsed = nisko_obj.supplementaryProducts;
+                                              }
+
+                                              if (Array.isArray(parsed) && parsed.length > 0) {
+                                                payload.supplementaryProducts_update = true;
+                                              }
+                                            }
+
+
+                                            const response = await fetch(url, {
+                                              method: "POST",
+                                              headers: {
+                                                "Content-Type": "application/json",
+                                                "Accept": "application/json",
+                                                "Authorization": `Token ${br_token}`,
+                                              },
+                                              body: JSON.stringify(payload),
+                                            });
+
+                                            const text = await response.text();
+                                            let result: any;
+                                            try { result = JSON.parse(text); } catch { result = text; }
+
+                                            return {
+                                              status: response.status,
+                                              ok: response.ok,
+                                              create: true,
+                                              index: loopIndex,
+                                              result,
+                                              count: (result && result.count) || 0,
+                                            };
+                                          }
+                                        language: bun
+                                        input_transforms:
+                                          br_token:
+                                            expr: flow_input.br_token
+                                            type: javascript
+                                          loopIndex:
+                                            expr: flow_input.iter.index
+                                            type: javascript
+                                          nisko_obj:
+                                            expr: results.w
+                                            type: javascript
+                                          br_table_id:
+                                            expr: flow_input.br_table_id
+                                            type: javascript
+                                      summary: createRow
+                                  branches:
+                                    - expr: results.k.does_exist
+                                      modules:
+                                        - id: o
+                                          value:
+                                            lock: |-
+                                              {
+                                                "dependencies": {}
+                                              }
+                                              //bun.lock
+                                              <empty>
+                                            type: rawscript
+                                            content: >
+                                              // Language: TypeScript (Bun)
+
+                                              export async function main(
+                                                br_table_id: string,
+                                                br_token: string, // this is your "username:password" or "API_KEY:" string
+                                                row_num: string | number
+                                              ) {
+                                                const url = `https://table.konimbo.co.il/api/database/rows/table/${br_table_id}/${row_num}/?user_field_names=true`;
+
+                                                const response = await fetch(url, {
+                                                  method: "GET",
+                                                  headers: {
+                                                    "Content-Type": "application/json",
+                                                    "Authorization": `Token ${br_token}`
+                                                  },
+                                                });
+
+                                                let result: any;
+                                                const text = await response.text();
+                                                try {
+                                                  result = JSON.parse(text);
+                                                } catch {
+                                                  result = text;
+                                                }
+
+                                                return {
+                                                  status: response.status,
+                                                  ok: response.ok,
+                                                  result,
+                                                  count: result.count
+                                                };
+                                              }
+                                            language: bun
+                                            input_transforms:
+                                              row_num:
+                                                expr: results.k.row_num
+                                                type: javascript
+                                              br_token:
+                                                expr: flow_input.br_token
+                                                type: javascript
+                                              br_table_id:
+                                                expr: flow_input.br_table_id
+                                                type: javascript
+                                          summary: getRowInfoBaserow
+                                        - id: ag
+                                          value:
+                                            lock: |-
+                                              {
+                                                "dependencies": {}
+                                              }
+                                              //bun.lock
+                                              <empty>
+                                            type: rawscript
+                                            content: >
+                                              // Language: TypeScript (Bun)
+
+
+                                              type AnyObj = Record<string, any>;
+
+
+                                              const BASEROW_KEYS: Array<keyof
+                                              AnyObj> = [
+                                                "title",
+                                                "familyName",
+                                                "ITCL",
+                                                "approvedProducts",
+                                                "supplementaryProducts",
+                                                "familyFields",
+                                                "image1",
+                                                "image2",
+                                                "image3",
+                                                "image4",
+                                                "image5",
+                                                "image6",
+                                                "image7",
+                                                "image8",
+                                                "image9",
+                                                "image10",
+                                                "image11",
+                                                "image12",
+                                                "additionalImages",
+                                                "klali",
+                                                "icons",
+                                                "FamilyPage",
+                                                "FamilyPageAccessible"
+                                              ];
+
+
+                                              function normalizeImagesStr(s:
+                                              string | undefined): string |
+                                              undefined {
+                                                if (typeof s !== "string") return s;
+                                                return s.replace(/\u00A0/g, " "); // normalize non-breaking spaces
+                                              }
+
+
+                                              function toBaserowValues(payload:
+                                              AnyObj) {
+                                                const src: AnyObj = payload?.result ?? payload ?? {};
+                                                const out: AnyObj = {};
+
+                                                for (const k of BASEROW_KEYS) {
+                                                  let val = src[k as string];
+                                                  if (k === "images") {
+                                                    val = normalizeImagesStr(val);
+                                                  }
+                                                  if (val !== undefined) {
+                                                    out[k] = val;
+                                                  }
+                                                }
+
+                                                return { baserow_values: out };
+                                              }
+
+
+                                              // ------------------- MAIN ENTRY
+                                              -------------------
+
+                                              export async function
+                                              main(row_info: any) {
+                                                return toBaserowValues(row_info);
+                                              }
+
+
+                                              /* 
+
+                                              Example usage (in Bun):
+
+
+                                              import { main } from "./index";
+
+                                              import row_info from
+                                              "./row_info.json";  // your JSON
+                                              file with row_info
+
+
+                                              const result = await
+                                              main(row_info);
+
+                                              console.log(JSON.stringify(result,
+                                              null, 2));
+
+                                              */
+                                            language: bun
+                                            input_transforms:
+                                              row_info:
+                                                expr: results.o.result
+                                                type: javascript
+                                          summary: mapBaserowFieldsToCompare
+                                        - id: ah
+                                          value:
+                                            lock: |-
+                                              {
+                                                "dependencies": {}
+                                              }
+                                              //bun.lock
+                                              <empty>
+                                            type: rawscript
+                                            content: >
+                                              // Language: TypeScript (Bun)
+
+                                              // Node: diff_engine_minimal
+
+                                              // Behavior: compare baserow_input
+                                              vs nisko_input deeply.
+
+                                              // If a key differs → include
+                                              nisko value in diff.
+
+                                              // Special rule: if any image
+                                              fields differ, include all
+                                              non-empty image fields.
+
+
+                                              export async function main(
+                                                baserow_input: Record<string, any>,
+                                                nisko_input: Record<string, any>
+                                              ) {
+                                                // Safety: if either input missing → return no diff
+                                                if (!baserow_input || !nisko_input) return { diff: {}, hasChanges: false };
+
+                                                // -------------------- Helper functions --------------------
+
+                                                // Avoid parsing extremely large strings
+                                                const JSON_PARSE_MAX = 500_000;
+
+                                                // Quick check for strings that look like JSON
+                                                const looksJsonish = (t: string) =>
+                                                  (t.startsWith("[") && t.endsWith("]")) || (t.startsWith("{") && t.endsWith("}"));
+
+                                                // Attempt JSON.parse once safely
+                                                const tryParseOnce = (s: string): any => {
+                                                  if (s.length > JSON_PARSE_MAX) return s;
+                                                  try {
+                                                    return JSON.parse(s);
+                                                  } catch {
+                                                    return s;
+                                                  }
+                                                };
+
+                                                // Normalize recursively: trims strings, parses JSON, sorts object keys
+                                                const normalize = (v: any): any => {
+                                                  if (v == null) return v;
+
+                                                  if (typeof v === "string") {
+                                                    const t = v.trim();
+                                                    if (looksJsonish(t)) {
+                                                      const parsed = tryParseOnce(t);
+                                                      return parsed === t ? t : normalize(parsed);
+                                                    }
+                                                    return t;
+                                                  }
+
+                                                  if (Array.isArray(v)) return v.map(normalize);
+
+                                                  if (typeof v === "object") {
+                                                    const out: Record<string, any> = {};
+                                                    for (const k of Object.keys(v).sort()) out[k] = normalize(v[k]);
+                                                    return out;
+                                                  }
+
+                                                  return v;
+                                                };
+
+                                                // Deep equality check after normalization
+                                                const deepEqual = (a: any, b: any): boolean => {
+                                                  const A = normalize(a);
+                                                  const B = normalize(b);
+                                                  if (A === B) return true;
+
+                                                  if (Array.isArray(A) && Array.isArray(B)) {
+                                                    if (A.length !== B.length) return false;
+                                                    for (let i = 0; i < A.length; i++) if (!deepEqual(A[i], B[i])) return false;
+                                                    return true;
+                                                  }
+
+                                                  if (A && B && typeof A === "object" && typeof B === "object") {
+                                                    const ak = Object.keys(A);
+                                                    const bk = Object.keys(B);
+                                                    if (ak.length !== bk.length) return false;
+                                                    for (const k of ak) {
+                                                      if (!Object.prototype.hasOwnProperty.call(B, k)) return false;
+                                                      if (!deepEqual(A[k], B[k])) return false;
+                                                    }
+                                                    return true;
+                                                  }
+
+                                                  return false;
+                                                };
+
+                                                // -------------------- Main comparison logic --------------------
+
+                                                const diff: Record<string, any> = {};
+
+                                                // Compare only keys that exist in both objects
+                                                for (const key of Object.keys(baserow_input)) {
+                                                  if (!Object.prototype.hasOwnProperty.call(nisko_input, key)) continue;
+
+                                                  const baseVal = baserow_input[key];
+                                                  const niskoVal = nisko_input[key];
+
+                                                  if (!deepEqual(baseVal, niskoVal)) {
+                                                    diff[key] = niskoVal; // use nisko value for changed field
+                                                  }
+                                                }
+
+                                                // -------------------- Special rule: image handling --------------------
+
+                                                // Define the relevant image field names
+                                                const imageFields = [
+                                                  "image1", "image2", "image3", "image4", "image5", "image6",
+                                                  "image7", "image8", "image9", "image10", "image11", "image12",
+                                                  "additionalImages",
+                                                ];
+
+                                                // Check if any of these fields exist in the diff
+                                                const hasImageChange = imageFields.some((f) => f in diff);
+
+                                                if (hasImageChange) {
+                                                  // If there was a change in any image field,
+                                                  // include *all* non-empty image fields from nisko_input
+                                                  for (const f of imageFields) {
+                                                    const val = nisko_input[f];
+                                                    if (val && val !== "") diff[f] = val;
+                                                  }
+                                                }
+
+                                                // -------------------- Return the result --------------------
+
+                                                return {
+                                                  diff,
+                                                  hasChanges: Object.keys(diff).length > 0,
+                                                };
+                                              }
+                                            language: bun
+                                            input_transforms:
+                                              nisko_input:
+                                                expr: results.w
+                                                type: javascript
+                                              baserow_input:
+                                                expr: results.ag.baserow_values
+                                                type: javascript
+                                          summary: diff_engine
+                                        - id: ab
+                                          value:
+                                            type: branchone
+                                            default:
+                                              - id: am
+                                                value:
+                                                  lock: |-
+                                                    {
+                                                      "dependencies": {}
+                                                    }
+                                                    //bun.lock
+                                                    <empty>
+                                                  type: rawscript
+                                                  content: >
+                                                    // import * as wmill from
+                                                    "windmill-client"
+
+
+                                                    export async function main(
+                                                      konimbo_code: string,
+                                                      loopIndex: number) {
+                                                      return {
+                                                        konimbo_code: konimbo_code, 
+                                                        exists: true, 
+                                                        diff: false, 
+                                                        index: loopIndex,
+                                                        skipped: true
+                                                        }
+                                                    }
+                                                  language: bun
+                                                  input_transforms:
+                                                    loopIndex:
+                                                      expr: flow_input.iter.index
+                                                      type: javascript
+                                                    konimbo_code:
+                                                      expr: flow_input.iter.value
+                                                      type: javascript
+                                                summary: outputNoDiff
+                                            branches:
+                                              - expr: results.ah.hasChanges
+                                                modules:
+                                                  - id: ai
+                                                    value:
+                                                      lock: |-
+                                                        {
+                                                          "dependencies": {}
+                                                        }
+                                                        //bun.lock
+                                                        <empty>
+                                                      type: rawscript
+                                                      content: |
+                                                        // Language: TypeScript (Bun)
+                                                        // Node: preparePayloadWithUpdateFlags
+                                                        // Purpose:
+                                                        // - Receive `payload` from the previous node (diff object).
+                                                        // - Always return: { payload: { ...payload, updatedFields: payload } }
+                                                        // - If the key "supplementaryProducts" exists on the incoming payload, also set "supplementaryProducts_update": true
+                                                        // - If both exist, set both *_update flags to true.
+                                                        //
+                                                        // Notes:
+                                                        // - "exists" means the key is present on the object (value can be anything).
+                                                        // - Input is defensively normalized to a plain object (also handles JSON string input).
+
+                                                        export async function main(
+                                                          payload: unknown
+                                                        ): Promise<{ payload: Record<string, any> }> {
+                                                          // 1) Normalize input into a plain object
+                                                          let src: Record<string, any> = {};
+
+                                                          if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+                                                            src = payload as Record<string, any>;
+                                                          } else if (typeof payload === "string") {
+                                                            try {
+                                                              const parsed = JSON.parse(payload);
+                                                              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                                                                src = parsed as Record<string, any>;
+                                                              }
+                                                            } catch {
+                                                              // If it's not valid JSON, keep src as {}
+                                                            }
+                                                          }
+
+                                                          // 2) Base output always includes updatedFields = payload
+                                                          const out: Record<string, any> = {
+                                                            ...src,
+                                                            updatedFields: src,
+                                                          };
+
+                                                          // 3) Conditionally add *_update flags based on key presence
+                                                          if (Object.prototype.hasOwnProperty.call(src, "supplementaryProducts")) {
+                                                            out.supplementaryProducts_update = true;
+                                                          }
+
+                                                          // 4) Return wrapped as { payload: ... } per your spec
+                                                          return { payload: out };
+                                                        }
+                                                      language: bun
+                                                      input_transforms:
+                                                        payload:
+                                                          expr: results.ah.diff
+                                                          type: javascript
+                                                    summary: modifyPayload
+                                                  - id: z
+                                                    value:
+                                                      lock: |-
+                                                        {
+                                                          "dependencies": {}
+                                                        }
+                                                        //bun.lock
+                                                        <empty>
+                                                      type: rawscript
+                                                      content: |
+                                                        // Language: TypeScript (Bun)
+                                                        // Node: stringifyBodyValues
+                                                        // Input : body: Record<string, any>  (output of previous node)
+                                                        // Output: { payload: Record<string, any> }
+                                                        //
+                                                        // Behavior:
+                                                        // - Iterate over all top-level keys in `body`
+                                                        // - If the value is an Object or Array → JSON.stringify it
+                                                        // - If the value is a primitive (string/number/boolean/null) → keep as-is
+                                                        // - `undefined` values are skipped
+
+                                                        export async function main(body: Record<string, any>) {
+                                                          // 1) Normalize input
+                                                          const src =
+                                                            body && typeof body === "object" && !Array.isArray(body) ? body : {};
+
+                                                          // 2) Early return if nothing to process
+                                                          if (Object.keys(src).length === 0) {
+                                                            return { payload: {}, skipped: true };
+                                                          }
+
+                                                          // 3) Build payload, stringifying objects/arrays
+                                                          const payload: Record<string, any> = {};
+
+                                                          for (const [key, value] of Object.entries(src)) {
+                                                            if (typeof value === "undefined") {
+                                                              // Skip undefined so it doesn't null-out columns
+                                                              continue;
+                                                            }
+
+                                                            if (value === null) {
+                                                              // Preserve explicit nulls
+                                                              payload[key] = null;
+                                                              continue;
+                                                            }
+
+                                                            if (Array.isArray(value) || typeof value === "object") {
+                                                              // Stringify arrays and plain objects (e.g., updatedFields, images arrays, etc.)
+                                                              payload[key] = JSON.stringify(value);
+                                                            } else {
+                                                              // Primitives (string/number/boolean) go through as-is
+                                                              payload[key] = value;
+                                                            }
+                                                          }
+
+                                                          return { payload };
+                                                        }
+                                                      language: bun
+                                                      input_transforms:
+                                                        body:
+                                                          expr: results.ai.payload
+                                                          type: javascript
+                                                    summary: flattenFields
+                                                  - id: aa
+                                                    value:
+                                                      lock: |-
+                                                        {
+                                                          "dependencies": {}
+                                                        }
+                                                        //bun.lock
+                                                        <empty>
+                                                      type: rawscript
+                                                      content: >
+                                                        // Language: TypeScript
+                                                        (Bun)
+
+                                                        // Node: patchWithBody
+
+                                                        // Purpose:
+
+                                                        // - Receive the object
+                                                        from the previous node
+                                                        (already stringified for
+                                                        objects/arrays)
+
+                                                        // - Use it *as-is* as
+                                                        the HTTP PATCH body for
+                                                        the Baserow row update
+
+
+                                                        export async function
+                                                        main(
+                                                          br_table_id: string,
+                                                          br_token: string,
+                                                          row_num: string | number,
+                                                          loopIndex: number,
+                                                          body: Record<string, any> // this is the body from previous node
+                                                        ) {
+                                                          // 1) Build endpoint
+                                                          const url = `https://table.konimbo.co.il/api/database/rows/table/${br_table_id}/${row_num}/?user_field_names=true`;
+
+                                                          // 2) Normalize body input (must be a plain object)
+                                                          const payload =
+                                                            body && typeof body === "object" && !Array.isArray(body) ? body : {};
+
+                                                          // 3) Skip if nothing to send
+                                                          if (Object.keys(payload).length === 0) {
+                                                            return { status: 204, ok: true, skipped: true, result: null, count: 0 };
+                                                          }
+
+                                                          // 4) PATCH request
+                                                          const response = await fetch(url, {
+                                                            method: "PATCH",
+                                                            headers: {
+                                                              "Content-Type": "application/json",
+                                                              Accept: "application/json",
+                                                              Authorization: `Token ${br_token}`,
+                                                            },
+                                                            body: JSON.stringify(payload),
+                                                          });
+
+                                                          // 5) Parse response (JSON or text)
+                                                          const text = await response.text();
+                                                          let result: any;
+                                                          try {
+                                                            result = JSON.parse(text);
+                                                          } catch {
+                                                            result = text;
+                                                          }
+
+                                                          // 6) Standardized return
+                                                          return {
+                                                            status: response.status,
+                                                            update: true,
+                                                            ok: response.ok,
+                                                            result,
+                                                            index: loopIndex,
+                                                            count: (result && (result as any).count) || 0,
+                                                          };
+                                                        }
+                                                      language: bun
+                                                      input_transforms:
+                                                        body:
+                                                          expr: results.z.payload
+                                                          type: javascript
+                                                        row_num:
+                                                          expr: results.k.row_num
+                                                          type: javascript
+                                                        br_token:
+                                                          expr: flow_input.br_token
+                                                          type: javascript
+                                                        loopIndex:
+                                                          expr: flow_input.iter.index
+                                                          type: javascript
+                                                        br_table_id:
+                                                          expr: flow_input.br_table_id
+                                                          type: javascript
+                                                    summary: updateRow
+                                                summary: niskoAndBaserowValuesDiffer?
+                                                parallel: true
+                                                skip_failure: true
+                                          summary: ""
+                                      summary: existsInBaserow?
+                                      parallel: true
+                                      skip_failure: true
+                                summary: ""
+                            summary: titleAndCategoryExist?
+                            parallel: true
+                            skip_failure: true
+                      summary: ""
+                  summary: niskoProductFound
+                  parallel: true
+                  skip_failure: true
+            summary: ""
+        iterator:
+          expr: "results.parentIdsNisko.parentIds\r\n"
+          type: javascript
+        parallel: true
+        parallelism:
+          type: static
+          value: 20
+        skip_failures: true
+      summary: Loop over Parent Id's
+    - id: ar
+      value:
+        lock: |-
+          {
+            "dependencies": {}
+          }
+          //bun.lock
+          <empty>
+        type: rawscript
+        content: >
+          export async function main(results: any[]) {
+            const output = {
+              error: [] as { konimbo_code: number; message: string, index: number }[],
+              updated: [] as { konimbo_code: number; index: number }[],
+              created: [] as { konimbo_code: number; index: number }[]
+              //noDiff: [] as { konimbo_code: number; index: number }[], // Add noDiff array
+            };
+
+            for (const item of results) {
+              // case 1: error
+              if (item.success === false) {
+                output.error.push({
+                  konimbo_code: Number(item.konimbo_code ?? 0),
+                  message: item.message ?? "Unknown error",
+                  index: item.index
+                });
+                continue;
+              }
+
+              // case 2: updated
+              if (item.update === true && item.result?.productId) {
+                output.updated.push({
+                  konimbo_code: Number(item.result.productId),
+                  index: item.index,
+                });
+                continue;
+              }
+
+              // case 3: created
+              if (item.create === true && item.result?.productId) {
+                output.created.push({
+                  konimbo_code: Number(item.result.productId),
+                  index: item.index,
+                });
+                continue;
+              }
+
+              // case 4: noDiff
+              // if (item.diff === false && item.konimbo_code) {
+              //   output.noDiff.push({
+              //     konimbo_code: Number(item.konimbo_code),
+              //     index: item.index,
+              //   });
+              //   continue;
+              // }
+
+            }
+
+            return output;
+          }
+        language: bun
+        input_transforms:
+          results:
+            expr: results.i
+            type: javascript
+      summary: mapResults
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  properties:
+    br_table_id:
+      type: string
+      description: ""
+      default: ""
+    br_token:
+      type: string
+      description: ""
+      default: ""
+    br_items_per_page:
+      type: string
+      description: ""
+      default: ""
+    nisko_apikey:
+      type: string
+      description: ""
+      default: ""
+    nisko_url:
+      type: string
+      description: ""
+      default: ""
+  required: []
+  type: object
+  order:
+    - br_table_id
+    - br_token
+    - br_items_per_page
+    - nisko_apikey
+    - nisko_url
+tag: nativets
